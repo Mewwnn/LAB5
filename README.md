@@ -33,4 +33,11 @@ Option B:
   
 The general requirements for option A & B.
   - Test application on at least two browsers and specify in README.md which version and browser it was.
-  - To pass this lab, you have to fully complete an option.  
+  - To pass this lab, you have to fully complete an option.
+
+# Browser testing
+Test date: 2026-03-06
+
+Application was tested on:
+- Mozilla Firefox 140.8.0esr
+- Brave Browser 145.1.87.192 (Chromium-based)   
