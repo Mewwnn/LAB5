@@ -12,6 +12,15 @@
 <textarea id="creater-sdp"></textarea>
 <h3> 4.GET Participant's SDP <button id="start">start</button></h3>
 <textarea id="joiner-sdp" placeholder="HERE COPY AND PASTE [3.Participant'S SDP]"></textarea>
+<h3> CAMERA STREAM </h3>
+<div class="stream-panel">
+  <video id="local-video" autoplay playsinline muted></video>
+  <div class="stream-actions">
+    <button id="start-camera">start camera</button>
+    <button id="toggle-stream" disabled>start sending frames</button>
+  </div>
+  <p class="stream-note">Frames are captured from the camera, encoded as JPEG base64, and sent through the WebRTC data channel.</p>
+</div>
 <h3> CHAT </h3>
 <div id="chat">
   <div id="chat-screen-wp">
@@ -24,11 +33,18 @@
 var sdpConstraints = { optional: [{RtpDataChannels: true}]  };
 var pc = new RTCPeerConnection(null);
 var dc;
+var localStream;
+var frameTimer;
+var streamingActive = false;
+var captureCanvas = document.createElement("canvas");
+var FRAME_WIDTH = 320;
+var FRAME_HEIGHT = 240;
+var FRAME_INTERVAL = 700;
 
 pc.oniceconnectionstatechange = function(e) {
   var state = pc.iceConnectionState;
   $('#status').html(state);
-  if (state == "connected") $("#msg, #send").attr("disabled", false);
+  if (state == "connected") $("#msg, #send, #toggle-stream").attr("disabled", false);
 };
 pc.onicecandidate = function(e) {
   if (e.candidate) return;
@@ -42,14 +58,14 @@ function createOfferSDP() {
   });
   dc.onopen = function(){$("textarea").attr("disabled",true);addMSG("CONNECTED!", "info")};
   dc.onmessage = function(e) {
-    if (e.data) addMSG(e.data, "other");
+    if (e.data) handleIncomingMessage(e.data);
   }
 };
 
-function start() {
+async function start() {
   var answerSDP = $('#joiner-sdp').val()
   var answerDesc = new RTCSessionDescription(JSON.parse(answerSDP));
-  pc.setRemoteDescription(answerDesc);
+  await pc.setRemoteDescription(answerDesc);
 }
 
 var addMSG = function(msg, who) {
@@ -60,17 +76,103 @@ var addMSG = function(msg, who) {
   $("#chat-screen-wp").scrollTop($("#chat-screen").height());
 }
 
+var handleIncomingMessage = function(raw) {
+  try {
+    var payload = JSON.parse(raw);
+    if (payload.type === "chat") {
+      addMSG(payload.message, "other");
+      return;
+    }
+  } catch (err) {}
+
+  addMSG(raw, "other");
+};
+
+var stopStreaming = function() {
+  streamingActive = false;
+  $("#toggle-stream").text("start sending frames");
+  window.clearInterval(frameTimer);
+  frameTimer = null;
+};
+
+var toggleCamera = async function() {
+  if (localStream) {
+    stopStreaming();
+    localStream.getTracks().forEach(function(track) { track.stop(); });
+    localStream = null;
+    document.getElementById("local-video").srcObject = null;
+    $("#start-camera").text("start camera");
+    $("#toggle-stream").attr("disabled", true);
+    addMSG("Camera stopped.", "info");
+    return;
+  }
+
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({
+      video: { width: FRAME_WIDTH, height: FRAME_HEIGHT },
+      audio: false
+    });
+    document.getElementById("local-video").srcObject = localStream;
+    $("#start-camera").text("stop camera");
+    $("#toggle-stream").attr("disabled", false);
+    addMSG("Camera ready.", "info");
+  } catch (err) {
+    addMSG("Camera error: " + err.message, "info");
+  }
+};
+
+var sendFrame = function() {
+  if (!dc || dc.readyState !== "open" || !localStream) return;
+  if (dc.bufferedAmount > 2 * 1024 * 1024) return;
+
+  var video = document.getElementById("local-video");
+  if (video.readyState < 2) return;
+
+  captureCanvas.width = FRAME_WIDTH;
+  captureCanvas.height = FRAME_HEIGHT;
+  captureCanvas.getContext("2d").drawImage(video, 0, 0, FRAME_WIDTH, FRAME_HEIGHT);
+
+  dc.send(JSON.stringify({
+    type: "frame",
+    image: captureCanvas.toDataURL("image/jpeg", 0.45),
+    sentAt: Date.now()
+  }));
+};
+
+var toggleStreaming = function() {
+  if (!localStream) {
+    toggleCamera();
+    return;
+  }
+
+  streamingActive = !streamingActive;
+  $("#toggle-stream").text(streamingActive ? "stop sending frames" : "start sending frames");
+
+  if (streamingActive) {
+    sendFrame();
+    frameTimer = window.setInterval(sendFrame, FRAME_INTERVAL);
+    addMSG("Sending camera frames.", "info");
+    return;
+  }
+
+  window.clearInterval(frameTimer);
+  frameTimer = null;
+  addMSG("Frame sending stopped.", "info");
+};
+
 createOfferSDP();
 
 var sendMSG = function() {
   var value = $("#msg").val();
-  if (value) {
-    dc.send(value);
+  if (value && dc && dc.readyState === "open") {
+    dc.send(JSON.stringify({ type: "chat", message: value }));
     addMSG(value, "me");
     $("#msg").val('');
   }
 }
 $("#start").click(function(){start();});
+$("#start-camera").click(function(){toggleCamera();});
+$("#toggle-stream").click(function(){toggleStreaming();});
 $("#msg").keypress(function(e) {if(e.which == 13) {sendMSG()}});
 $("#send").click(sendMSG);
 </script>
