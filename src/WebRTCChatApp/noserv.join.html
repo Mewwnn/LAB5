@@ -12,6 +12,11 @@
 <textarea id="creater-sdp" placeholder="HERE COPY & PASTE [1.CREATE Offer's SDP]"></textarea>
 <h3> 3.CREATE Participant'S SDP <button id="create">CREATE</button> </h3>
 <textarea id="joiner-sdp"></textarea>
+<h3> RECEIVED CAMERA STREAM </h3>
+<div class="stream-panel">
+  <img id="remote-frame" alt="Remote camera stream">
+  <p id="frame-status" class="stream-note">Waiting for frames.</p>
+</div>
 <h3> CHAT </h3>
 <div id="chat">
   <div id="chat-screen-wp">
@@ -38,22 +43,24 @@ pc.oniceconnectionstatechange = function(e) {
 
 function dcInit(dc) {
   dc.onopen    = function()  {$("textarea").attr("disabled",true);addMSG("CONNECTED!", "info")};
-  dc.onmessage = function(e) {if (e.data) addMSG(e.data, "other");}
+  dc.onmessage = function(e) {if (e.data) handleIncomingMessage(e.data);}
 }
 
-function createAnswerSDP() {
+async function createAnswerSDP() {
   var offerDesc = new RTCSessionDescription(JSON.parse($("#creater-sdp").val()));
-  pc.setRemoteDescription(offerDesc)
-  pc.createAnswer(function (answerDesc) {
-    pc.setLocalDescription(answerDesc)
-  }, function () {console.warn("Couldn't create offer")},
-  sdpConstraints);
+  try {
+    await pc.setRemoteDescription(offerDesc);
+    var answerDesc = await pc.createAnswer();
+    await pc.setLocalDescription(answerDesc);
+  } catch (err) {
+    console.warn("Couldn't create offer");
+  }
 };
 
 var sendMSG = function() {
   var value = $("#msg").val();
-  if (value) {
-    dc.send(value);
+  if (value && dc && dc.readyState === "open") {
+    dc.send(JSON.stringify({ type: "chat", message: value }));
     addMSG(value, "me");
     $("#msg").val('');
   }
@@ -66,6 +73,23 @@ var addMSG = function(msg, who) {
   $("<span>").html(msg).addClass("msg").appendTo(div);
   $("#chat-screen-wp").scrollTop($("#chat-screen").height());
 }
+
+var handleIncomingMessage = function(raw) {
+  try {
+    var payload = JSON.parse(raw);
+    if (payload.type === "chat") {
+      addMSG(payload.message, "other");
+      return;
+    }
+    if (payload.type === "frame" && payload.image) {
+      $("#remote-frame").attr("src", payload.image);
+      $("#frame-status").text("Last frame received: " + new Date(payload.sentAt || Date.now()).toLocaleTimeString());
+      return;
+    }
+  } catch (err) {}
+
+  addMSG(raw, "other");
+};
 
 $("#create").click(createAnswerSDP);
 $("#msg").keypress(function(e) {if(e.which == 13) {sendMSG()}});
